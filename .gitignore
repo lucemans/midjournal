@@ -1,0 +1,7 @@
+/result
+/result-*
+/.tmp/
+/cli/target/
+.direnv/
+.envrc
+
