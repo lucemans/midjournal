@@ -3,11 +3,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// One line of a day's `activity.jsonl`.
-///
-/// A reader ignores a field it does not know, which is what lets a later
-/// source add one without every other runtime being rebuilt first. Serde does
-/// that by default and this struct must not be told otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     pub id: String,
@@ -16,7 +11,6 @@ pub struct Record {
     pub title: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<String>,
-    /// Which branch a commit was pushed to. Absent for everything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
 }
@@ -38,10 +32,6 @@ pub fn read_day(path: &Path) -> Result<Vec<Record>, String> {
         .collect()
 }
 
-/// Append records, and report which ids the file had never seen.
-///
-/// The caller offers a token for exactly those ids, which is the whole of the
-/// offered once rule: the ledger is the file, and nothing else records it.
 pub fn append(path: &Path, records: &[Record]) -> Result<Vec<String>, String> {
     if records.is_empty() {
         return Ok(Vec::new());
@@ -77,8 +67,6 @@ pub fn append(path: &Path, records: &[Record]) -> Result<Vec<String>, String> {
     Ok(fresh)
 }
 
-/// The last record in a file carrying this id. A later line supersedes an
-/// earlier one, so the last one is the current state.
 pub fn latest(records: Vec<Record>, id: &str) -> Option<Record> {
     records.into_iter().rfind(|record| record.id == id)
 }

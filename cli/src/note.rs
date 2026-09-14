@@ -2,11 +2,6 @@ use std::path::Path;
 
 const HEADING: &str = "## activity";
 
-/// Append tokens under `## activity`, and nowhere else.
-///
-/// The heading is found wherever you have moved it to, and the tokens go at
-/// the end of its section. Every other line comes through untouched, which is
-/// the whole of the promise that nothing edits a line it did not write.
 pub fn append_tokens(path: &Path, targets: &[(String, String)]) -> Result<(), String> {
     if targets.is_empty() {
         return Ok(());
@@ -37,14 +32,11 @@ fn with_tokens(text: &str, targets: &[(String, String)]) -> String {
         return out;
     };
 
-    // The section ends at the next heading of any level: a token belongs to
-    // `## activity` itself rather than to a subsection you made under it.
     let end = lines[heading + 1..]
         .iter()
         .position(|line| is_heading(line))
         .map_or(lines.len(), |offset| heading + 1 + offset);
 
-    // Trailing blank lines belong to the gap before the next heading.
     let mut insert = end;
     while insert > heading + 1 && lines[insert - 1].trim().is_empty() {
         insert -= 1;
@@ -70,8 +62,6 @@ fn is_heading(line: &str) -> bool {
     (1..=6).contains(&level) && line[level..].starts_with(' ')
 }
 
-/// Write through a temporary file in the same directory, then rename, so a
-/// crash leaves the old note rather than half of a new one.
 fn replace(path: &Path, contents: &str) -> Result<(), String> {
     let temporary = path.with_extension("md.midjournal");
     std::fs::write(&temporary, contents)
@@ -85,7 +75,7 @@ mod tests {
     use super::*;
 
     fn targets() -> Vec<(String, String)> {
-        vec![("gh:v3xlabs/open-lavatory#15".to_string(), "pr".to_string())]
+        vec![("gh:acme/widget#15".to_string(), "pr".to_string())]
     }
 
     #[test]
@@ -93,7 +83,7 @@ mod tests {
         let note = "---\ndate: 2026-08-21\n---\n\n- wrote some prose\n";
         assert_eq!(
             with_tokens(note, &targets()),
-            "---\ndate: 2026-08-21\n---\n\n- wrote some prose\n\n## activity\n\n- [open-lavatory#15](https://github.com/v3xlabs/open-lavatory/pull/15)\n"
+            "---\ndate: 2026-08-21\n---\n\n- wrote some prose\n\n## activity\n\n- [widget#15](https://github.com/acme/widget/pull/15)\n"
         );
     }
 
@@ -102,7 +92,7 @@ mod tests {
         let note = "\
 ## activity
 
-- [ens-app-v3#2210](gh:ethereum/ens-app-v3#2210)
+- [tool#2210](gh:acme/tool#2210)
 
 ## notes
 
@@ -113,8 +103,8 @@ mod tests {
             "\
 ## activity
 
-- [ens-app-v3#2210](gh:ethereum/ens-app-v3#2210)
-- [open-lavatory#15](https://github.com/v3xlabs/open-lavatory/pull/15)
+- [tool#2210](gh:acme/tool#2210)
+- [widget#15](https://github.com/acme/widget/pull/15)
 
 ## notes
 
@@ -128,7 +118,7 @@ mod tests {
         let note = "# friday\n\n## activity\n";
         assert_eq!(
             with_tokens(note, &targets()),
-            "# friday\n\n## activity\n\n- [open-lavatory#15](https://github.com/v3xlabs/open-lavatory/pull/15)\n"
+            "# friday\n\n## activity\n\n- [widget#15](https://github.com/acme/widget/pull/15)\n"
         );
     }
 
@@ -137,7 +127,7 @@ mod tests {
         let note = "## activity\n\n- [a#1](gh:o/a#1)\n\n### yesterday\n\n- [b#2](gh:o/b#2)\n";
         assert_eq!(
             with_tokens(note, &targets()),
-            "## activity\n\n- [a#1](gh:o/a#1)\n- [open-lavatory#15](https://github.com/v3xlabs/open-lavatory/pull/15)\n\n### yesterday\n\n- [b#2](gh:o/b#2)\n"
+            "## activity\n\n- [a#1](gh:o/a#1)\n- [widget#15](https://github.com/acme/widget/pull/15)\n\n### yesterday\n\n- [b#2](gh:o/b#2)\n"
         );
     }
 }

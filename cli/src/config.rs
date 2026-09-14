@@ -2,15 +2,12 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-/// Where the journal lives and how a day is shaped.
-///
-/// The nixos module writes `/etc/midjournal.conf`. A file under the user's
-/// config directory wins over it, so a value can change without a rebuild.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub directory: PathBuf,
     pub rollover_hour: i8,
     pub template: Option<PathBuf>,
+    pub todo: crate::item::Todo,
     pub github_token_file: Option<PathBuf>,
     pub source: Option<PathBuf>,
 }
@@ -21,6 +18,7 @@ struct File {
     directory: Option<PathBuf>,
     rollover_hour: Option<i8>,
     template: Option<PathBuf>,
+    todo: Option<String>,
     github_token: Option<GithubToken>,
 }
 
@@ -38,6 +36,7 @@ impl Config {
             directory: default_directory()?,
             rollover_hour: DEFAULT_ROLLOVER_HOUR,
             template: None,
+            todo: crate::item::Todo::default(),
             github_token_file: None,
             source: None,
         };
@@ -61,6 +60,10 @@ impl Config {
                 config.rollover_hour = hour;
             }
             config.template = file.template;
+            if let Some(sequence) = file.todo {
+                config.todo = crate::item::Todo::parse(&sequence)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+            }
             config.github_token_file = file.github_token.and_then(|github_token| github_token.file);
             config.source = Some(path);
         }
@@ -68,11 +71,6 @@ impl Config {
         Ok(config)
     }
 
-    /// The GitHub token, read at the moment it is needed and never stored.
-    ///
-    /// A secret from sops or from `pass` usually ends in a newline, and a
-    /// newline in an Authorization header is a request that fails for a reason
-    /// nobody guesses on the first try.
     pub fn github_token(&self) -> Result<String, String> {
         let path = self
             .github_token_file
@@ -95,8 +93,6 @@ impl Config {
         Ok(token)
     }
 
-    /// Whether the token is configured and readable, for `info` to report.
-    /// The value never leaves `github_token`.
     pub fn github_token_state(&self) -> &'static str {
         match &self.github_token_file {
             None => "not configured",
@@ -107,7 +103,6 @@ impl Config {
         }
     }
 
-    /// `<directory>/YYYY/MM/DD`.
     pub fn day_directory(&self, date: jiff::civil::Date) -> PathBuf {
         self.directory
             .join(format!("{:04}", date.year()))

@@ -6,31 +6,30 @@ use crate::record::Record;
 const API: &str = "https://api.github.com";
 const AGENT: &str = concat!("midjournal/", env!("CARGO_PKG_VERSION"));
 
-/// What one window of GitHub activity turned into.
 pub struct Fetched {
     pub records: Vec<Record>,
-    /// What the pull asked for and could not read, and why. A repository the
-    /// token cannot see is a fact about the token, and it is never silence.
     pub unreadable: Vec<(String, String)>,
 }
 
-/// A day of GitHub activity, asked for the way a stranger would ask.
-///
-/// Every question here is one the public api answers. The token is sent to
-/// name whose day this is, to add the private repositories it can see, and to
-/// lift the rate limit, and no answer depends on what it is scoped to.
-///
-/// That is the whole design. `contributionsCollection`, which this used to be
-/// built on, is filtered by the token's scope, so a token scoped to your own
-/// repositories answers with less about an organisation you work in than no
-/// token at all, and a day of work arrives as an empty day.
+/// Where a request has got to, on stderr, and only when somebody is watching.
+/// A run whose stderr is captured stays quiet, because the plugin reads that
+/// stream to find out what went wrong and progress is not a failure.
+fn step(saying: &str) {
+    use std::io::IsTerminal;
+    if std::io::stderr().is_terminal() {
+        eprintln!("  {saying}");
+    }
+}
+
 pub fn fetch(
     config: &Config,
     from: jiff::Timestamp,
     to: jiff::Timestamp,
 ) -> Result<Fetched, String> {
+    step("reading the token");
     let token = config.github_token()?;
     let login = viewer(&token)?;
+    step(&format!("asking github for {login}"));
 
     // A `+` is the space between two search terms, because a url query holds
     // it that way and nothing here escapes anything: ureq escapes the `%` of
@@ -42,13 +41,10 @@ pub fn fetch(
     let mut records = Vec::new();
     let mut unreadable: Vec<(String, String)> = Vec::new();
 
-    // Two questions, because a thing that happened in this window was not
-    // necessarily created in it. A pull request opened last week and merged
-    // today belongs to today, and only the second question finds it.
-    //
     // Each is asked twice, once per kind, because the search refuses a query
     // that does not say which of the two it wants.
     for kind in ["is:pull-request", "is:issue"] {
+        step(&format!("{} you opened or closed", &kind[3..]));
         for item in issues(&token, &format!("author:{login}+{kind}+created:{window}"))? {
             let at = item.created_at.clone();
             push(&mut records, item.into_record(&at)?);
@@ -61,10 +57,9 @@ pub fn fetch(
         }
     }
 
+    step("your event feed");
     let feed = events(&token, &login, from, to)?;
 
-    // A review is the one contribution with a moment of its own that no search
-    // reports, so it comes from the feed and reaches only as far as the feed.
     for event in &feed {
         if event.kind != "PullRequestReviewEvent" {
             continue;
@@ -101,11 +96,6 @@ pub fn fetch(
         );
     }
 
-    // A branch deleted inside the window is a branch nothing can be asked
-    // about, and a merge that deletes its branch is the ordinary way that
-    // happens. Its commits are in the default branch now, where the commit
-    // search below reads them, so this is not a gap and must not read as one.
-    //
     // The feed is not in time order, so a delete carries the moment it
     // happened. A branch pushed to after it was deleted is a branch that
     // exists, which is what renaming a default branch looks like from here.
@@ -123,8 +113,6 @@ pub fn fetch(
         deleted.push((event.repo.name.clone(), git_ref.clone(), at));
     }
 
-    // The feed is the only place that names the branch a push went to, and a
-    // branch that is not the default one is named nowhere else at all.
     let mut branches: Vec<(String, String)> = Vec::new();
     for event in &feed {
         if event.kind != "PushEvent" {
@@ -148,12 +136,7 @@ pub fn fetch(
         }
     }
 
-    // The commit search answers for every repository at once, and covers
-    // default branches only. It is asked first because it is the one source
-    // that knows a commit landed on the default branch: listing a branch
-    // returns that branch's whole history, so a feature branch cut after a
-    // merge answers with the merge that is not its own, and whichever source
-    // speaks first is the branch the record keeps.
+    step("commits you authored");
     let found: CommitSearch = get(
         &token,
         &format!("{API}/search/commits?q=author:{login}+committer-date:{window}&per_page=100"),
@@ -163,8 +146,6 @@ pub fn fetch(
     for hit in found.items {
         let repository = hit.repository.full_name;
 
-        // Which branch is the default one is a question only the repository
-        // answers, and it is asked once for each repository in the window.
         let known = defaults
             .iter()
             .find(|(named, _)| *named == repository)
@@ -189,9 +170,6 @@ pub fn fetch(
         );
     }
 
-    // Everything the search does not cover, which is every commit on a branch
-    // of its own, and every commit at all on a day the feed still holds but
-    // the search index has fallen behind on.
     for (repository, branch) in &branches {
         let url = format!(
             "{API}/repos/{repository}/commits\
@@ -216,14 +194,12 @@ pub fn fetch(
     })
 }
 
-/// Whose day this is. The token names its owner, and nothing else does.
 fn viewer(token: &str) -> Result<String, String> {
     let user: Viewer = ask(Some(token), &format!("{API}/user"))
         .map_err(|error| format!("the token cannot name its owner: {error}"))?;
     Ok(user.login)
 }
 
-/// Pull requests and issues, which one search returns together.
 fn issues(token: &str, query: &str) -> Result<Vec<Issue>, String> {
     let url = format!("{API}/search/issues?q={query}&per_page=100&advanced_search=true");
     let found: IssueSearch = get(token, &url)?;
@@ -304,10 +280,6 @@ fn commit_record(
     })
 }
 
-/// A pull request touched twice in one window is one record, not two.
-///
-/// Opening and then reviewing the same pull request is two contributions and
-/// one thing, and a token names the thing.
 fn push(records: &mut Vec<Record>, record: Record) {
     match records.iter_mut().find(|seen| seen.id == record.id) {
         Some(seen) => {
@@ -340,8 +312,6 @@ fn get<T: serde::de::DeserializeOwned>(token: &str, url: &str) -> Result<T, Stri
 }
 
 fn ask<T: serde::de::DeserializeOwned>(token: Option<&str>, url: &str) -> Result<T, String> {
-    // The query string carries the window and the author, which say nothing a
-    // failure needs. The endpoint says which question went unanswered.
     let endpoint = url
         .trim_start_matches(API)
         .split('?')
@@ -367,7 +337,6 @@ fn ask<T: serde::de::DeserializeOwned>(token: Option<&str>, url: &str) -> Result
         .map_err(|error| format!("cannot read the answer from {endpoint}: {error}"))
 }
 
-/// The record holds UTC, and the commit search answers in the author's offset.
 fn utc(at: &str) -> Result<String, String> {
     at.parse::<jiff::Timestamp>()
         .map(|moment| moment.to_string())
@@ -401,7 +370,6 @@ struct Merge {
 }
 
 impl Issue {
-    /// The moment the second search was asking about.
     fn merged_or_closed(&self) -> Option<String> {
         self.pull_request
             .as_ref()
@@ -409,8 +377,6 @@ impl Issue {
             .or_else(|| self.closed_at.clone())
     }
 
-    /// The events are the state it is in now, which a later record supersedes
-    /// when it changes again.
     fn into_record(self, at: &str) -> Result<Record, String> {
         let repository = self
             .repository_url

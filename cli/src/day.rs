@@ -5,10 +5,6 @@ use jiff::{Span, Zoned};
 
 use crate::config::Config;
 
-/// The day you are still in, which is not always the day on the clock.
-///
-/// Shifting back by the rollover hour before taking the date is what makes an
-/// entry written at 01:00 land on the previous day.
 pub fn current(rollover_hour: i8) -> Result<Date, String> {
     let now = Zoned::now();
     let shifted = now
@@ -37,11 +33,6 @@ pub fn iso_week(date: Date) -> i8 {
     date.iso_week_date().week()
 }
 
-/// The most recent day before `before` that holds a note.
-///
-/// Carry reads this rather than literally yesterday, so a Monday carries from
-/// a Friday. The scan walks the year, month and day directories in descending
-/// order and stops at the first note it finds.
 pub fn previous_note(config: &Config, before: Date) -> Option<PathBuf> {
     dates_descending(config)
         .into_iter()
@@ -50,7 +41,6 @@ pub fn previous_note(config: &Config, before: Date) -> Option<PathBuf> {
         .find(|note| note.is_file())
 }
 
-/// Directory entries that are exactly `width` digits, largest first.
 fn descending_numbers(directory: &std::path::Path, width: usize) -> Vec<i32> {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return Vec::new();
@@ -71,11 +61,6 @@ fn descending_numbers(directory: &std::path::Path, width: usize) -> Vec<i32> {
     numbers
 }
 
-/// Every day directory that exists, most recent first.
-///
-/// A lookup for a record walks this and stops at the first hit, which is the
-/// most recent one by construction. That is the whole query layer: no index,
-/// and nothing that can go stale.
 pub fn dates_descending(config: &Config) -> Vec<Date> {
     let mut dates = Vec::new();
 
@@ -94,12 +79,6 @@ pub fn dates_descending(config: &Config) -> Vec<Date> {
     dates
 }
 
-/// The day a moment belongs to, which is not the day its clock says.
-///
-/// A commit pushed at 01:00 on a Saturday belongs to Friday, in the note you
-/// were writing at the time. This is the rollover applied to somebody else's
-/// timestamp, and it is what keeps a record out of a day whose window does
-/// not contain it.
 pub fn of_timestamp(at: &str, rollover_hour: i8) -> Result<Date, String> {
     let moment: jiff::Timestamp = at
         .parse()
@@ -121,11 +100,6 @@ fn local_zone_name() -> String {
         .to_string()
 }
 
-/// The window a day covers, as UTC instants.
-///
-/// A day runs from the rollover hour to the rollover hour, in local time, so
-/// the window that a pull asks GitHub for is the same window that decides
-/// which day a record lands in.
 pub fn window(date: Date, rollover_hour: i8) -> Result<(jiff::Timestamp, jiff::Timestamp), String> {
     let zone = local_zone_name();
     let start = date
@@ -139,11 +113,6 @@ pub fn window(date: Date, rollover_hour: i8) -> Result<(jiff::Timestamp, jiff::T
     Ok((start.timestamp(), end.timestamp()))
 }
 
-/// A date a person typed.
-///
-/// `today`, `yesterday` and `tomorrow` mean the day under your rollover hour,
-/// which is the only definition of them this program has. Everything else is a
-/// date, written with any separator or with none, and padded or not.
 pub fn parse(input: &str, rollover_hour: i8) -> Result<Date, String> {
     let trimmed = input.trim();
 
@@ -167,7 +136,7 @@ pub fn shift(date: Date, days: i64) -> Result<Date, String> {
         .map_err(|error| format!("cannot move {days} days from {date}: {error}"))
 }
 
-fn written(value: &str) -> Option<Date> {
+pub fn written(value: &str) -> Option<Date> {
     let parts: Vec<&str> = value.split(['-', '/', '.']).collect();
 
     let (year, month, day) = match parts.as_slice() {

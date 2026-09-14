@@ -1,8 +1,11 @@
+mod agenda;
 mod carry;
 mod config;
 mod day;
 mod github;
+mod item;
 mod note;
+mod phrase;
 mod record;
 mod template;
 mod token;
@@ -23,6 +26,8 @@ usage:
   midjournal yesterday      and the day before it
   midjournal tomorrow       and the day after
   midjournal <day> --path   create that note if it is missing, print its path
+  midjournal agenda [day]   the open items in a day's note, oldest first
+                            --tag <name> keeps only the items carrying it
   midjournal info [--json]  the resolved configuration and today's note
   midjournal show <id>      the most recent record for a token target
   midjournal find [text]    records whose title or id matches, newest first
@@ -64,6 +69,8 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         Some(named @ ("today" | "yesterday" | "tomorrow")) => open_day(named, &rest),
+        Some("agenda") => show_agenda(&rest),
+        Some("date") => date(&rest),
         Some("info") => info(&rest),
         Some("show") => show(&rest),
         Some("find") => find(&rest),
@@ -97,10 +104,6 @@ fn open_day(named: &str, args: &[&str]) -> Result<(), String> {
         .filter(|value| !value.trim().is_empty())
         .ok_or("EDITOR is unset, so there is nothing to open the note with")?;
 
-    // The editor starts in the journal rather than in whatever directory you
-    // happened to type `today` in. An editor's file tree, its fuzzy finder and
-    // its grep all follow the working directory, and none of them is useful
-    // pointed at the project you were in a moment ago.
     let mut parts = editor.split_whitespace();
     let program = parts.next().expect("a non empty EDITOR has a first word");
     let error = Command::new(program)
@@ -110,6 +113,72 @@ fn open_day(named: &str, args: &[&str]) -> Result<(), String> {
         .exec();
 
     Err(format!("cannot run `{editor}`: {error}"))
+}
+
+fn show_agenda(args: &[&str]) -> Result<(), String> {
+    let mut named = "today";
+    let mut tag = None;
+    let mut rest = args.iter();
+
+    while let Some(argument) = rest.next() {
+        match *argument {
+            "--tag" => tag = Some(*rest.next().ok_or("`--tag` wants a name")?),
+            other if other.starts_with("--") => {
+                return Err(format!("unknown option `{other}` for `agenda`"))
+            }
+            other => named = other,
+        }
+    }
+
+    let config = Config::load()?;
+    let date = day::parse(named, config.rollover_hour)?;
+    let entries = agenda::read(&config, date, tag)?;
+    emit(&agenda::format(&entries, date));
+    Ok(())
+}
+
+/// `midjournal date "from friday monthly"` prints the markers that phrase
+/// means, so the editor does not need a second date parser to agree with.
+fn date(args: &[&str]) -> Result<(), String> {
+    let mut as_json = false;
+    let mut said = Vec::new();
+
+    for argument in args {
+        match *argument {
+            "--json" => as_json = true,
+            other => said.push(other),
+        }
+    }
+
+    let config = Config::load()?;
+    let today = day::current(config.rollover_hour)?;
+    let found = phrase::read(&said.join(" "), today)?;
+
+    if as_json {
+        let mut out = String::from("{");
+        json_field(&mut out, "marker", &json_string(&found.marker()));
+        json_field(&mut out, "date", &json_string(&day::iso(found.date)));
+        json_field(&mut out, "reads", &json_string(&found.describe()));
+        json_field(&mut out, "certain", &found.certain.to_string());
+        json_field(
+            &mut out,
+            "dropped",
+            &found
+                .dropped
+                .as_deref()
+                .map_or("null".to_string(), json_string),
+        );
+        out.truncate(out.trim_end_matches(',').len());
+        out.push_str("}\n");
+        emit(&out);
+        return Ok(());
+    }
+
+    emit(&format!("{}\n", found.marker()));
+    if let Some(said) = found.dropped {
+        eprintln!("midjournal: kept the day and the time, not the zone `{said}`. An item keeps a wall clock");
+    }
+    Ok(())
 }
 
 fn info(args: &[&str]) -> Result<(), String> {
@@ -138,6 +207,7 @@ fn info(args: &[&str]) -> Result<(), String> {
             &optional_path(config.template.as_deref()),
         );
         json_field(&mut out, "rollover_hour", &config.rollover_hour.to_string());
+        json_field(&mut out, "todo", &json_string(&config.todo.sequence()));
         json_field(&mut out, "date", &json_string(&day::iso(date)));
         json_field(&mut out, "weekday", &json_string(day::weekday(date)));
         json_field(&mut out, "week", &day::iso_week(date).to_string());
@@ -169,6 +239,7 @@ fn info(args: &[&str]) -> Result<(), String> {
          config        {}\n\
          template      {}\n\
          rollover      {:02}:00\n\
+         todo          {}\n\
          today         {} ({}, week {})\n\
          note          {}\n\
          state         {}\n\
@@ -184,6 +255,7 @@ fn info(args: &[&str]) -> Result<(), String> {
             .as_deref()
             .map_or("built in".to_string(), config::display),
         config.rollover_hour,
+        config.todo.sequence(),
         day::iso(date),
         day::weekday(date),
         day::iso_week(date),
@@ -207,13 +279,10 @@ fn info(args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// A closed pipe, which is what `midjournal info | head` leaves behind, is not
-/// a failure worth reporting and is not worth a panic either.
 fn emit(text: &str) {
     let _ = std::io::stdout().write_all(text.as_bytes());
 }
 
-/// Create the day directory, and the note if it is missing. Returns the note.
 fn ensure_note(config: &Config, date: jiff::civil::Date) -> Result<PathBuf, String> {
     let directory = config.day_directory(date);
     std::fs::create_dir_all(&directory)
@@ -230,7 +299,7 @@ fn ensure_note(config: &Config, date: jiff::civil::Date) -> Result<PathBuf, Stri
             Some(previous) => {
                 let text = std::fs::read_to_string(&previous)
                     .map_err(|error| format!("cannot read {}: {error}", previous.display()))?;
-                carry::render(&text)
+                carry::render(&text, date, &config.todo)?
             }
             None => String::new(),
         }
@@ -240,8 +309,6 @@ fn ensure_note(config: &Config, date: jiff::civil::Date) -> Result<PathBuf, Stri
 
     let rendered = template::render(&source, date, &carried);
 
-    // `create_new` rather than `write`, so a second `today` racing this one
-    // loses the write instead of overwriting a note.
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -297,11 +364,6 @@ fn json_string(value: &str) -> String {
     out
 }
 
-/// The most recent record for an id, wherever in the journal it lives.
-///
-/// Days are walked backwards from today and the first hit wins, which is the
-/// most recent record by construction, and which is what makes a token
-/// carried into this morning render beside a record written weeks ago.
 fn show(args: &[&str]) -> Result<(), String> {
     let (id, as_json) = match args {
         [id] => (*id, false),
@@ -350,11 +412,6 @@ fn lookup(
     Ok(None)
 }
 
-/// Every record whose title or id contains the text, most recent first.
-///
-/// The limit stops the walk rather than the printing. Days come newest first,
-/// so a completion asking for fifty reads a handful of files instead of every
-/// file in the journal on every keystroke.
 fn find(args: &[&str]) -> Result<(), String> {
     let mut needle = "";
     let mut as_json = false;
@@ -381,8 +438,6 @@ fn find(args: &[&str]) -> Result<(), String> {
 
     'days: for date in day::dates_descending(&config) {
         let mut seen: Vec<String> = Vec::new();
-        // A day's records are walked backwards so the current state of an id
-        // is the one that matches, rather than the state it opened in.
         for found in record::read_day(&config.activity_path(date))?
             .into_iter()
             .rev()
@@ -431,14 +486,6 @@ fn find(args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// The tokens in a note, with the record behind each one.
-///
-/// The nvim plugin asks for a whole buffer at once and turns the answer into
-/// decorations. Nothing in lua parses a link, a path or a record.
-///
-/// A path of `-` reads the note from stdin, which is how an editor asks about
-/// a buffer it has changed but not yet written. Reading the file instead would
-/// answer about the version on disk, and every offset would be wrong.
 fn tokens(args: &[&str]) -> Result<(), String> {
     let path = match args {
         [path] | [path, "--json"] | ["--json", path] => *path,
@@ -517,11 +564,6 @@ fn tokens(args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// Look several ids up in one walk of the journal.
-///
-/// One walk for a whole buffer rather than one per token. Days come newest
-/// first, so the first record found for an id is the current one, and the walk
-/// stops as soon as every id is accounted for.
 fn lookup_many(
     config: &Config,
     ids: &[String],
@@ -573,12 +615,6 @@ fn hit_json(
     ))
 }
 
-/// Write records into the days their timestamps put them in.
-///
-/// This is the whole of what a source does once it has records, and `sync`
-/// will call it with GitHub's answer rather than with your stdin. It ensures
-/// the day's note exists, because a token has to go under `## activity` and a
-/// token is offered once, so it cannot arrive later.
 fn write_records(config: &Config, records: Vec<record::Record>) -> Result<String, String> {
     let mut days: Vec<(jiff::civil::Date, Vec<record::Record>)> = Vec::new();
 
@@ -596,7 +632,6 @@ fn write_records(config: &Config, records: Vec<record::Record>) -> Result<String
         let written = batch.len();
         let fresh = record::append(&config.activity_path(date), &batch)?;
 
-        // The kind decides what a link points at, and only the record knows it.
         let offered: Vec<(String, String)> = fresh
             .iter()
             .map(|id| {
@@ -622,7 +657,6 @@ fn write_records(config: &Config, records: Vec<record::Record>) -> Result<String
     Ok(report)
 }
 
-/// One json record per line on stdin, for a writer that is not the pull.
 fn take(args: &[&str]) -> Result<(), String> {
     if !args.is_empty() {
         return Err("usage: midjournal record < records.jsonl".to_string());
@@ -647,12 +681,6 @@ fn take(args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// Pull a day of GitHub activity into the day it belongs to.
-///
-/// The window is the day under your rollover hour, so a record never lands in
-/// a day whose window does not contain it. Running this four times a day
-/// writes the same records four times, which costs nothing: a later line
-/// supersedes an earlier one, and a token is offered only on the first.
 fn sync(args: &[&str]) -> Result<(), String> {
     let config = Config::load()?;
     let date = match args {
@@ -661,6 +689,9 @@ fn sync(args: &[&str]) -> Result<(), String> {
         [_, unknown, ..] => return Err(format!("unknown option `{unknown}` for `sync`")),
     };
 
+    if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+        eprintln!("midjournal: syncing {}", day::iso(date));
+    }
     let (from, to) = day::window(date, config.rollover_hour)?;
     let fetched = github::fetch(&config, from, to)?;
 
@@ -671,9 +702,6 @@ fn sync(args: &[&str]) -> Result<(), String> {
         report.push_str(&write_records(&config, fetched.records)?);
     }
 
-    // Say what was not fetched, next to what was. Work the pull could not read
-    // is a fact about the token, not about the day, and saying nothing about
-    // it is how an empty day and an unreadable one came to look the same.
     for (repository, reason) in &fetched.unreadable {
         report.push_str(&format!("            {repository}: {reason}\n"));
     }

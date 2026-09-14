@@ -1,14 +1,3 @@
-//! A token is a markdown link that points at the thing it names.
-//!
-//! The label is a function of the target and of nothing else, so every writer
-//! computes the same one without asking anything, and no label can go stale.
-//!
-//! What goes in the link is a url, so the token is clickable in a renderer, on
-//! GitHub, and under `gx`. What identifies a record is still the short form,
-//! `gh:owner/repo#15`, because an id that is a url is an id that changes when
-//! somebody moves a host. The two convert into each other exactly, so a note
-//! written before this can still be read and nothing has to be migrated.
-
 pub fn render(target: &str, kind: &str) -> String {
     let destination = url(target, kind).unwrap_or_else(|| target.to_string());
     format!("[{}]({destination})", label(target))
@@ -16,7 +5,6 @@ pub fn render(target: &str, kind: &str) -> String {
 
 const GITHUB: &str = "https://github.com/";
 
-/// The address a token points at, when the source has one.
 pub fn url(target: &str, kind: &str) -> Option<String> {
     let rest = target.strip_prefix("gh:")?;
 
@@ -29,7 +17,6 @@ pub fn url(target: &str, kind: &str) -> Option<String> {
     Some(format!("{GITHUB}{repository}/{section}/{number}"))
 }
 
-/// The id behind an address, so a url in a note still finds its record.
 pub fn from_url(value: &str) -> Option<String> {
     let path = value.strip_prefix(GITHUB)?;
     let mut parts = path.split('/');
@@ -59,7 +46,6 @@ pub fn label(target: &str) -> String {
     target.to_string()
 }
 
-/// `v3xlabs/open-lavatory#15` becomes `open-lavatory#15`.
 fn github_label(rest: &str) -> Option<String> {
     let separator = rest.find(['#', '@'])?;
     let (path, suffix) = rest.split_at(separator);
@@ -67,7 +53,6 @@ fn github_label(rest: &str) -> Option<String> {
     (!repository.is_empty()).then(|| format!("{repository}{suffix}"))
 }
 
-/// `jitsi:2026-08-21-0930-standup` becomes `standup 09:30`.
 fn meeting_label(rest: &str) -> Option<String> {
     let identifier = rest.split_once(':').map_or(rest, |(_, tail)| tail);
     let mut parts = identifier.splitn(5, '-');
@@ -81,21 +66,12 @@ fn meeting_label(rest: &str) -> Option<String> {
     Some(format!("{room} {}:{}", &time[..2], &time[2..]))
 }
 
-/// One token found in a line.
-///
-/// `label` is the part a reader is meant to see. An editor hides everything in
-/// `whole` that is outside it, which is why the range is reported here rather
-/// than worked out again by whatever is drawing the line.
 pub struct Found {
     pub target: String,
     pub whole: std::ops::Range<usize>,
     pub label: std::ops::Range<usize>,
 }
 
-/// Every token in a line.
-///
-/// A bare `@gh:...` counts, because you will type one on a machine with no
-/// plugin. Nothing here writes that form.
 pub fn scan(line: &str) -> Vec<Found> {
     let bytes = line.as_bytes();
     let mut found = Vec::new();
@@ -116,7 +92,6 @@ pub fn scan(line: &str) -> Vec<Found> {
                     .map_or(line.len(), |offset| index + 1 + offset);
                 let bare = &line[index + 1..end];
                 if is_target(bare) {
-                    // Nothing to hide: what you typed is all there is.
                     found.push(Found {
                         target: bare.to_string(),
                         whole: index..end,
@@ -134,11 +109,6 @@ pub fn scan(line: &str) -> Vec<Found> {
     found
 }
 
-/// `[label](target)` starting at `open`.
-///
-/// A link holds a url and an id is the short form, so a url that names a thing
-/// midjournal knows about becomes that id here. Every other link in your note
-/// is left alone.
 fn markdown_link(line: &str, open: usize) -> Option<Found> {
     let close = line[open..].find("](")? + open;
     let end = line[close + 2..].find(')')? + close + 2;
@@ -154,12 +124,6 @@ fn markdown_link(line: &str, open: usize) -> Option<Found> {
     })
 }
 
-/// `source:identifier`, with a lowercase source and a non empty identifier.
-///
-/// A url is that shape too, and a note has ordinary links in it, so anything a
-/// browser would follow is not a token. `//` after the colon covers `https`,
-/// `http`, `file` and `ftp` at once; the other two are named because they have
-/// no authority part to recognise them by.
 fn is_target(value: &str) -> bool {
     let Some((source, identifier)) = value.split_once(':') else {
         return false;
@@ -177,11 +141,8 @@ mod tests {
 
     #[test]
     fn labels_come_from_the_target() {
-        assert_eq!(label("gh:v3xlabs/open-lavatory#15"), "open-lavatory#15");
-        assert_eq!(
-            label("gh:v3xlabs/open-lavatory@a3f91c2"),
-            "open-lavatory@a3f91c2"
-        );
+        assert_eq!(label("gh:acme/widget#15"), "widget#15");
+        assert_eq!(label("gh:acme/widget@a3f91c2"), "widget@a3f91c2");
         assert_eq!(label("meet:jitsi:2026-08-21-0930-standup"), "standup 09:30");
     }
 
@@ -195,16 +156,16 @@ mod tests {
     #[test]
     fn renders_a_clickable_link() {
         assert_eq!(
-            render("gh:v3xlabs/open-lavatory#15", "pr"),
-            "[open-lavatory#15](https://github.com/v3xlabs/open-lavatory/pull/15)"
+            render("gh:acme/widget#15", "pr"),
+            "[widget#15](https://github.com/acme/widget/pull/15)"
         );
         assert_eq!(
-            render("gh:v3xlabs/open-lavatory#15", "issue"),
-            "[open-lavatory#15](https://github.com/v3xlabs/open-lavatory/issues/15)"
+            render("gh:acme/widget#15", "issue"),
+            "[widget#15](https://github.com/acme/widget/issues/15)"
         );
         assert_eq!(
-            render("gh:v3xlabs/open-lavatory@a3f91c2", "commit"),
-            "[open-lavatory@a3f91c2](https://github.com/v3xlabs/open-lavatory/commit/a3f91c2)"
+            render("gh:acme/widget@a3f91c2", "commit"),
+            "[widget@a3f91c2](https://github.com/acme/widget/commit/a3f91c2)"
         );
         assert_eq!(
             render("meet:jitsi:2026-08-21-0930-standup", "meeting"),
@@ -215,52 +176,44 @@ mod tests {
     #[test]
     fn a_url_maps_back_to_the_id_that_made_it() {
         for (target, kind) in [
-            ("gh:v3xlabs/open-lavatory#15", "pr"),
-            ("gh:v3xlabs/open-lavatory#15", "issue"),
-            ("gh:v3xlabs/open-lavatory@a3f91c2", "commit"),
+            ("gh:acme/widget#15", "pr"),
+            ("gh:acme/widget#15", "issue"),
+            ("gh:acme/widget@a3f91c2", "commit"),
         ] {
             let round_trip = from_url(&url(target, kind).unwrap()).unwrap();
             assert_eq!(round_trip, target);
         }
-        assert_eq!(from_url("https://github.com/v3xlabs"), None);
+        assert_eq!(from_url("https://github.com/acme"), None);
         assert_eq!(from_url("https://example.com/a/b/pull/1"), None);
     }
 
     #[test]
     fn scans_links_and_bare_tokens() {
-        let line = "- shipped [open-lavatory#15](https://github.com/v3xlabs/open-lavatory/pull/15) after @gh:ethereum/ens-app-v3#2210";
+        let line = "- shipped [widget#15](https://github.com/acme/widget/pull/15) after @gh:acme/tool#2210";
         let found = scan(line);
         assert_eq!(
             found
                 .iter()
                 .map(|token| token.target.as_str())
                 .collect::<Vec<_>>(),
-            vec!["gh:v3xlabs/open-lavatory#15", "gh:ethereum/ens-app-v3#2210"]
+            vec!["gh:acme/widget#15", "gh:acme/tool#2210"]
         );
 
-        // What an editor hides is everything in `whole` outside `label`.
         assert_eq!(
             &line[found[0].whole.clone()],
-            "[open-lavatory#15](https://github.com/v3xlabs/open-lavatory/pull/15)"
+            "[widget#15](https://github.com/acme/widget/pull/15)"
         );
-        assert_eq!(&line[found[0].label.clone()], "open-lavatory#15");
+        assert_eq!(&line[found[0].label.clone()], "widget#15");
 
-        // A bare token is all label, so nothing is hidden.
-        assert_eq!(
-            &line[found[1].whole.clone()],
-            "@gh:ethereum/ens-app-v3#2210"
-        );
-        assert_eq!(
-            &line[found[1].label.clone()],
-            "@gh:ethereum/ens-app-v3#2210"
-        );
+        assert_eq!(&line[found[1].whole.clone()], "@gh:acme/tool#2210");
+        assert_eq!(&line[found[1].label.clone()], "@gh:acme/tool#2210");
     }
 
     #[test]
     fn leaves_ordinary_prose_alone() {
         assert!(scan("- read [the docs](https://example.com) this morning").is_empty());
-        assert!(scan("- luc@example.com sent a mail").is_empty());
-        assert!(scan("- mailed [peter](mailto:peter@example.com) about it").is_empty());
+        assert!(scan("- user@example.com sent a mail").is_empty());
+        assert!(scan("- mailed [alice](mailto:alice@example.com) about it").is_empty());
         assert!(scan("- see file:///etc/nixos/flake.nix").is_empty());
         assert!(scan("- nothing here at all").is_empty());
     }

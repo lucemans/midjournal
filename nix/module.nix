@@ -18,7 +18,7 @@ in {
 
     user = lib.mkOption {
       type = lib.types.str;
-      example = "luc";
+      example = "alice";
       description = ''
         Whose journal this is. A system module has no home to read, so this is
         what {option}`programs.midjournal.directory` defaults from.
@@ -55,6 +55,20 @@ in {
       '';
     };
 
+    todo = lib.mkOption {
+      type = lib.types.str;
+      default = "TODO IN-PROGRESS WAITING | DONE CANCELLED";
+      example = "TODO IN-PROGRESS BLOCKED | DONE DROPPED";
+      description = ''
+        The states an item can be in, written the way org writes a keyword
+        sequence. The `|` divides the states that are still work from the ones
+        that are not: anything to its left carries into the next day, anything
+        to its right stays where you closed it.
+
+        `- [ ]` and `- [x]` are shorthand for the first keyword on each side.
+      '';
+    };
+
     github_token.file = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -77,10 +91,10 @@ in {
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [cfg.package];
 
-    # Paths only. No secret reaches this file, and none reaches the store.
     environment.etc."midjournal.conf".source = (pkgs.formats.toml {}).generate "midjournal.conf" ({
         directory = cfg.directory;
         rollover_hour = cfg.rolloverHour;
+        todo = cfg.todo;
       }
       // lib.optionalAttrs (cfg.template != null) {
         template = toString cfg.template;

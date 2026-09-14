@@ -4,8 +4,6 @@ use crate::day;
 
 pub const FALLBACK: &str = "---\ndate: {{date}}\n---\n\n{{carry}}\n";
 
-/// Five fields, substituted once, when a note is created. Everything else in
-/// the file is copied through, and no note is ever rendered twice.
 pub fn render(template: &str, date: Date, carry: &str) -> String {
     template
         .replace("{{date}}", &day::iso(date))

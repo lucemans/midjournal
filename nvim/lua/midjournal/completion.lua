@@ -1,8 +1,3 @@
---- The `@` completion source for nvim-cmp.
----
---- `@` is what you type and never what is stored: accepting an item replaces
---- it with the markdown link the binary derived, or with a plain date.
-
 local render = require("midjournal.render")
 
 local M = {}
@@ -38,8 +33,6 @@ function M.source(midjournal)
 
     local items = {}
 
-    -- Dates first, because they are the only items you can predict, and a
-    -- prediction you can rely on is worth more than a better ranked guess.
     for _, entry in ipairs(midjournal.dates()) do
       if entry.word:sub(1, #typed) == typed:lower() then
         table.insert(items, {
@@ -52,7 +45,6 @@ function M.source(midjournal)
       end
     end
 
-    -- Then the records, newest first, which on an empty query is today's.
     local hits = midjournal.search(typed, 50) or {}
     for index, hit in ipairs(hits) do
       local icon = render.icon({ kind = hit.record.kind, events = hit.record.events })

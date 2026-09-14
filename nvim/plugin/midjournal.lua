@@ -3,8 +3,6 @@ if vim.g.loaded_midjournal then
 end
 vim.g.loaded_midjournal = true
 
---- A vim command has to start with a capital, so the subcommands live under
---- one `:Midjournal` rather than as `:midjournal sync`.
 local subcommands = {
   today = function()
     require("midjournal").open("today")
@@ -24,13 +22,22 @@ local subcommands = {
   info = function()
     require("midjournal").status()
   end,
+  gather = function()
+    require("midjournal.gather").pull(vim.api.nvim_get_current_buf())
+  end,
+  state = function()
+    local midjournal = require("midjournal")
+    require("midjournal.item").choose(vim.api.nvim_get_current_buf(), midjournal.info(), midjournal.resolve)
+  end,
   refresh = function()
-    require("midjournal").decorate()
+    -- The keyword sequence and the date both come from `info`, so a redraw
+    -- that trusted the cache would keep drawing yesterday's answer.
+    local midjournal = require("midjournal")
+    midjournal.info(true)
+    midjournal.decorate()
   end,
 }
 
---- What `:Midjournal sync <tab>` offers. The binary takes a date in any
---- ordinary shape as well, which no completion can guess for you.
 local days = { "today", "yesterday", "tomorrow" }
 
 vim.api.nvim_create_user_command("Midjournal", function(opts)

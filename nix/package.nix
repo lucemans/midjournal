@@ -9,8 +9,6 @@ rustPlatform.buildRustPackage {
   src = ../cli;
   cargoLock.lockFile = ../cli/Cargo.lock;
 
-  # `today` is the one word command you type many times a day. It is a shim
-  # rather than a second binary so the cli stays one program.
   postInstall = ''
     mkdir -p $out/bin
     cat > $out/bin/today <<SHIM

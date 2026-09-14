@@ -1,23 +1,9 @@
---- How a token looks in the buffer.
----
---- The link syntax is hidden and what stays is an icon, the label, and the
---- title of the record behind it. The line under the cursor is left alone, so
---- what you edit is always what is in the file.
-
 local M = {}
 
 local function glyph(codepoint)
   return vim.fn.nr2char(codepoint)
 end
 
---- Nerd font octicons, as codepoints rather than as the glyphs themselves.
----
---- A glyph pasted into source is one editor, one locale and one pipe away
---- from becoming an empty string, and an empty icon draws as nothing at all
---- rather than as an error. The name beside each one is the font's own, so
---- `oct-git_pull_request` can be looked up and checked against the font.
----
---- Override any of them in setup() if your font disagrees.
 local defaults = {
   pr = {
     open = glyph(0xf407), -- oct-git_pull_request
@@ -35,8 +21,6 @@ local defaults = {
   unknown = { open = glyph(0xf420) }, -- oct-question
 }
 
---- One hue per state, named after the state rather than the colour, and
---- `default = true` so a colourscheme that defines them wins.
 local highlights = {
   MidjournalOpen = { fg = "#3fb950" },
   MidjournalMerged = { fg = "#a371f7" },
@@ -55,10 +39,6 @@ function M.setup(icons)
   end
 end
 
---- The state of a token, which is the last thing that happened to it.
----
---- Events accumulate, so `merged` beats `opened`: what you want to see is
---- where the thing ended up, not where it started.
 local function state(token)
   local events = token.events or {}
   for _, event in ipairs({ "merged", "closed", "draft", "reviewed" }) do

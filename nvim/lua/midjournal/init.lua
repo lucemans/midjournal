@@ -1,19 +1,13 @@
---- The plugin reads through the binary. `midjournal` is the only thing that
---- knows the journal layout, the record format or where a day lives, so lua
---- never parses a path, a link or a record.
-
+local item = require("midjournal.item")
 local render = require("midjournal.render")
 
 local M = {}
 
 local defaults = {
   cmd = "midjournal",
-  -- Show the day a note belongs to above the window, so a split reads
-  -- `2026-08-21` rather than the fourth copy of `note.md`.
   winbar = true,
-  -- Hide the link syntax, and show an icon and the record's title instead.
   decorate = true,
-  -- Nerd font glyphs per kind and state. See render.lua for the defaults.
+  keymaps = true,
   icons = {},
 }
 
@@ -72,8 +66,6 @@ local function run_json(args)
   return decode(output, table.concat(args, " "))
 end
 
---- The resolved configuration and today's note, as the binary sees it.
---- @param refresh boolean|nil ask again instead of using the cached answer
 function M.info(refresh)
   if cached and not refresh then
     return cached
@@ -88,8 +80,6 @@ function M.info(refresh)
   return cached
 end
 
---- Create a day's note if it is missing, and open it.
---- @param named string|nil `today`, `yesterday` or `tomorrow`
 function M.open(named)
   local path, err = run({ named or "today", "--path" })
   if not path then
@@ -100,7 +90,6 @@ function M.open(named)
   vim.cmd.edit(vim.fn.fnameescape(path))
 end
 
---- The day a journal note belongs to, or nil for any other buffer.
 function M.label(bufnr)
   bufnr = bufnr or 0
   local name = vim.api.nvim_buf_get_name(bufnr)
@@ -126,14 +115,6 @@ function M.label(bufnr)
   return ("%s-%s-%s"):format(year, month, day)
 end
 
---- Draw every token in a buffer: hide the link, show an icon and a title.
----
---- One call for the whole buffer rather than one per token, because a lookup
---- walks the journal backwards and there is no index to ask instead.
----
---- The buffer is sent rather than the path, because a decoration is a set of
---- byte offsets into lines and an unwritten edit has already moved them. The
---- file on disk would answer about a note you are no longer looking at.
 function M.decorate(bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
   if not vim.api.nvim_buf_is_valid(bufnr) then
@@ -143,12 +124,12 @@ function M.decorate(bufnr)
     return vim.api.nvim_buf_clear_namespace(bufnr, namespace, 0, -1)
   end
 
+  item.decorate(bufnr, M.info(), vim.api.nvim_win_get_cursor(0)[1] - 1)
+
   local tick = vim.b[bufnr].changedtick
   local text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
 
   run({ "tokens", "-" }, vim.schedule_wrap(function(result)
-    -- An answer about a buffer that has since changed is an answer about the
-    -- wrong offsets. Drop it: the edit that overtook it scheduled its own.
     if not vim.api.nvim_buf_is_valid(bufnr) or vim.b[bufnr].changedtick ~= tick then
       return
     end
@@ -174,7 +155,6 @@ function M.decorate(bufnr)
       -- redraw follows either way, but not before the screen has been seen.
       local common = { invalidate = true, undo_restore = false }
 
-      -- The icon sits where the opening bracket was, so the text does not move.
       pcall(
         vim.api.nvim_buf_set_extmark,
         bufnr,
@@ -225,12 +205,26 @@ function M.decorate(bufnr)
   end), text)
 end
 
---- Redraw once the typing stops, rather than on every keystroke.
----
---- Each redraw is a process and a walk of the journal, which is cheap once and
---- wasteful sixty times a second.
+--- The line the cursor is on shows its markers rather than what they mean, so
+--- leaving a line has to redraw it. Rows only, because moving along a line
+--- changes nothing that is drawn.
+function M.follow_cursor(bufnr)
+  local row = vim.api.nvim_win_get_cursor(0)[1] - 1
+  if vim.b[bufnr].midjournal_row == row then
+    return
+  end
+  vim.b[bufnr].midjournal_row = row
+  item.decorate(bufnr, M.info(), row)
+end
+
 local pending
 function M.schedule_decorate(bufnr)
+  -- Item syntax is a scan of the buffer in lua, so it redraws on the keystroke
+  -- rather than waiting out the debounce that the token lookup needs.
+  vim.schedule(function()
+    item.decorate(bufnr, M.info(), vim.api.nvim_win_get_cursor(0)[1] - 1)
+  end)
+
   if pending then
     pending:stop()
   end
@@ -240,7 +234,6 @@ function M.schedule_decorate(bufnr)
   end, 200)
 end
 
---- Every record whose title or id matches, most recent first.
 function M.search(query, limit)
   local args = { "find" }
   if query and query ~= "" then
@@ -250,7 +243,6 @@ function M.search(query, limit)
   return run_json(args)
 end
 
---- Pull a day of GitHub activity, without blocking the editor.
 function M.sync(date, on_done)
   local args = { "sync" }
   if date and date ~= "" then
@@ -268,7 +260,6 @@ function M.sync(date, on_done)
       local report = vim.trim(result.stdout or "")
       notify(report ~= "" and report or "nothing new")
 
-      -- The note changed on disk under an editor that has it open.
       vim.cmd("checktime")
       cached = nil
       M.decorate()
@@ -279,7 +270,6 @@ function M.sync(date, on_done)
   )
 end
 
---- A telescope picker over records. Opens the day a record belongs to.
 function M.picker(query)
   local ok, pickers = pcall(require, "telescope.pickers")
   if not ok then
@@ -325,7 +315,6 @@ function M.picker(query)
     :find()
 end
 
---- What the binary resolved, in a message, for when something looks wrong.
 function M.status()
   local info, err = M.info(true)
   if not info then
@@ -345,10 +334,6 @@ function M.status()
   }, "\n"))
 end
 
---- Dates relative to the journal's today, which is not the wall clock's.
----
---- The rollover hour decides which day you are in, so these are worked out
---- from what the binary calls today rather than from `os.date`.
 function M.dates()
   local info = M.info()
   if not info then
@@ -375,6 +360,8 @@ function M.setup(opts)
   options = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
   cached = nil
   render.setup(options.icons)
+  item.setup()
+  require("midjournal.pick").setup()
 
   local ok, cmp = pcall(require, "cmp")
   if ok then
@@ -396,25 +383,65 @@ function M.setup(opts)
       if options.winbar then
         vim.wo.winbar = label
       end
+      if options.keymaps then
+        M.bind(event.buf)
+      end
       if options.decorate then
-        -- Concealing needs somewhere to conceal into, and the cursor line is
-        -- left alone so what you edit is what is in the file.
         vim.wo.conceallevel = 2
         vim.wo.concealcursor = ""
         M.watch(event.buf)
         M.decorate(event.buf)
+        vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
+          group = group,
+          buffer = event.buf,
+          callback = function(moved)
+            M.follow_cursor(moved.buf)
+          end,
+        })
       end
     end,
   })
 
 end
 
---- Watch a buffer for changes, whatever made them.
----
---- An edit moves the offsets a decoration was drawn at, and without a redraw
---- moving a line leaves its title behind on the line that took its place.
---- `on_lines` is used rather than `TextChanged` because it fires for every
---- change: yours, an undo, a formatter, another plugin.
+--- Buffer local to a note. `<C-c>c` rather than org's `<C-c><C-t>`, because a
+--- terminal usually claims the second ctrl and the plain letter is free.
+--- Making `<C-c>` a prefix costs a `timeoutlen` pause before a bare `<C-c>`
+--- falls through, and only in a note.
+function M.bind(bufnr)
+  local function on(keys, run, description)
+    vim.keymap.set("n", keys, run, { buffer = bufnr, desc = "midjournal: " .. description })
+  end
+
+  on("<S-Right>", function()
+    item.cycle(bufnr, 1, M.info())
+  end, "next state")
+
+  on("<S-Left>", function()
+    item.cycle(bufnr, -1, M.info())
+  end, "previous state")
+
+  -- Each of these gets a leader alias too, because `ctrl+c` as a prefix costs
+  -- a `timeoutlen` pause on a bare `ctrl+c` and some terminals want the key.
+  local function both(suffix, run, description)
+    on("<C-c>" .. suffix, run, description)
+    on("<leader>c" .. suffix, run, description)
+  end
+
+  both("c", function()
+    item.choose(bufnr, M.info(), M.resolve)
+  end, "set what the cursor is on")
+
+  both("g", function()
+    require("midjournal.gather").pull(bufnr)
+  end, "move activity items to this line")
+end
+
+--- What `midjournal date` makes of a phrase, or nil and why not.
+function M.resolve(said)
+  return run_json({ "date", "--json", said })
+end
+
 function M.watch(bufnr)
   if watching[bufnr] then
     return
