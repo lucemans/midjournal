@@ -145,6 +145,18 @@ fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Where the tutor keeps its sandbox. State rather than config, because it is
+/// a journal you write into and throw away, and never one you edit by hand.
+pub fn state_directory() -> Result<PathBuf, String> {
+    let base = match std::env::var_os("XDG_STATE_HOME") {
+        Some(value) if !value.is_empty() => PathBuf::from(value),
+        _ => home()
+            .map(|home| home.join(".local").join("state"))
+            .ok_or("HOME is unset, so there is nowhere to put the tutor")?,
+    };
+    Ok(base.join("midjournal"))
+}
+
 fn default_directory() -> Result<PathBuf, String> {
     home()
         .map(|home| home.join(".midjournal"))

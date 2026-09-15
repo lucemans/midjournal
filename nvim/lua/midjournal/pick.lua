@@ -46,7 +46,7 @@ local function draw(buf, window, prompt, entries, at, index, chosen)
     local mark = chosen and (chosen[position] and "*" or " ") or nil
     local line = mark and (" %s %s  %s"):format(mark, at[position] or " ", entry.text)
       or (" %s  %s"):format(at[position] or " ", entry.text)
-    width = math.max(width, #line)
+    width = math.max(width, vim.fn.strdisplaywidth(line))
     table.insert(lines, line)
   end
 
@@ -85,11 +85,17 @@ local function draw(buf, window, prompt, entries, at, index, chosen)
         hl_mode = "combine",
       })
     end
-    vim.api.nvim_buf_set_extmark(buf, namespace, row, 4 + shift, {
-      end_col = 4 + shift + #entry.text,
-      hl_group = entry.group,
-      hl_mode = "combine",
-    })
+    local col = 4 + shift
+    for _, chunk in ipairs(entry.chunks or { { entry.text, entry.group } }) do
+      if chunk[2] then
+        vim.api.nvim_buf_set_extmark(buf, namespace, row, col, {
+          end_col = col + #chunk[1],
+          hl_group = chunk[2],
+          hl_mode = "combine",
+        })
+      end
+      col = col + #chunk[1]
+    end
   end
 
   vim.api.nvim_win_set_config(window, {
@@ -107,7 +113,20 @@ end
 --- With `many`, space marks a row instead and `enter` takes everything marked,
 --- falling back to the highlighted row when nothing is. Returns the chosen
 --- entry, or a list of them when `many`, or nil.
+---
+--- A row says `text` in `group`, or `chunks` of `{ text, group }` when it needs
+--- more than one colour across it.
 function M.open(prompt, entries, many)
+  for _, entry in ipairs(entries) do
+    if entry.chunks and not entry.text then
+      local parts = {}
+      for _, chunk in ipairs(entry.chunks) do
+        table.insert(parts, chunk[1])
+      end
+      entry.text = table.concat(parts)
+    end
+  end
+
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
 

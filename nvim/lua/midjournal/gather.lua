@@ -21,16 +21,27 @@ function M.activity(bufnr)
   return found
 end
 
---- What a line says once its link is reduced to the label, so the list reads
---- like the buffer does rather than like the file does.
-local function label(text, tokens, row)
-  local shown = text:gsub("^%s*[%-%*%+]%s*", "")
+--- How a row reads in the list: the same icon, label and title the buffer
+--- draws over the link, so picking one is recognising what is already on
+--- screen. The label is sliced out of the line by the offsets the binary gave,
+--- which is what the buffer conceals down to as well.
+local function chunks(text, tokens, row)
+  local render = require("midjournal.render")
+
   for _, token in ipairs(tokens or {}) do
-    if token.line - 1 == row and token.title then
-      return ("%s  %s"):format(shown:gsub("%b[]%b()", token.label or ""), token.title)
+    if token.line - 1 == row then
+      local icon, group = render.icon(token)
+      local shown = { { icon .. " ", group } }
+      table.insert(shown, { text:sub(token.label_start + 1, token.label_end), group })
+      if token.title then
+        table.insert(shown, { "  " .. token.title, "MidjournalTitle" })
+      end
+      return shown
     end
   end
-  return (shown:gsub("%[([^%]]*)%]%b()", "%1"))
+
+  local plain = text:gsub("^%s*[%-%*%+]%s*", ""):gsub("%[([^%]]*)%]%b()", "%1")
+  return { { plain, "MidjournalTitle" } }
 end
 
 --- Pick activity lines and move them to the cursor. They are moved rather than
@@ -51,10 +62,9 @@ function M.pull(bufnr)
   local entries = {}
   for _, row in ipairs(rows) do
     table.insert(entries, {
-      text = label(row.text, tokens, row.row),
+      chunks = chunks(row.text, tokens, row.row),
       row = row.row,
       line = row.text,
-      group = "MidjournalDate",
     })
   end
 

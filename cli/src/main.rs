@@ -9,6 +9,7 @@ mod phrase;
 mod record;
 mod template;
 mod token;
+mod tutor;
 
 use std::io::Write;
 use std::os::unix::process::CommandExt;
@@ -28,6 +29,7 @@ usage:
   midjournal <day> --path   create that note if it is missing, print its path
   midjournal agenda [day]   the open items in a day's note, oldest first
                             --tag <name> keeps only the items carrying it
+  midjournal tutor          a sandbox journal and a walkthrough, in $EDITOR
   midjournal info [--json]  the resolved configuration and today's note
   midjournal show <id>      the most recent record for a token target
   midjournal find [text]    records whose title or id matches, newest first
@@ -70,6 +72,7 @@ fn run() -> Result<(), String> {
         }
         Some(named @ ("today" | "yesterday" | "tomorrow")) => open_day(named, &rest),
         Some("agenda") => show_agenda(&rest),
+        Some("tutor") => open_tutor(&rest),
         Some("date") => date(&rest),
         Some("info") => info(&rest),
         Some("show") => show(&rest),
@@ -113,6 +116,86 @@ fn open_day(named: &str, args: &[&str]) -> Result<(), String> {
         .exec();
 
     Err(format!("cannot run `{editor}`: {error}"))
+}
+
+/// A journal that is not yours, with a walkthrough written against the keywords
+/// you have configured, so nothing in it has to be translated before it is
+/// typed. It is left on disk between runs, so leaving halfway through and
+/// coming back resumes where you stopped.
+fn open_tutor(args: &[&str]) -> Result<(), String> {
+    let print_path = match args {
+        [] => false,
+        ["--path"] => true,
+        [unknown, ..] => return Err(format!("unknown option `{unknown}` for `tutor`")),
+    };
+
+    let config = Config::load()?;
+    let date = day::current(config.rollover_hour)?;
+    let sandbox = tutor::lay_out(&config.todo, config.rollover_hour, date)?;
+    let note = ensure_note(&sandbox.settings, date)?;
+
+    if print_path {
+        emit(&format!(
+            "{}\n{}\n",
+            sandbox.tutor.display(),
+            note.display()
+        ));
+        return Ok(());
+    }
+
+    let editor = std::env::var("EDITOR")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("EDITOR is unset, so there is nothing to open the tutor with")?;
+
+    eprintln!("midjournal: the tutor is at {}", sandbox.root.display());
+
+    let mut parts = editor.split_whitespace();
+    let program = parts.next().expect("a non empty EDITOR has a first word");
+    let error = Command::new(program)
+        .args(parts)
+        .arg(&sandbox.tutor)
+        .arg(&note)
+        // Every `midjournal` run from inside the editor has to land in the
+        // sandbox, or the walkthrough would be editing the reader's own notes.
+        .env(
+            "MIDJOURNAL_CONFIG",
+            sandbox
+                .settings
+                .source
+                .as_deref()
+                .expect("the sandbox names its own config"),
+        )
+        .env("PATH", reachable()?)
+        .current_dir(&sandbox.root)
+        .exec();
+
+    Err(format!("cannot run `{editor}`: {error}"))
+}
+
+/// `PATH` with this binary's own directory in front. The tutor tells the reader
+/// to type `midjournal`, and the one they get has to be the one that opened the
+/// tutor, whether that is the installed copy or a build out of a working tree.
+fn reachable() -> Result<String, String> {
+    let binary = std::env::current_exe()
+        .map_err(|error| format!("cannot find the running binary: {error}"))?;
+    let directory = binary
+        .parent()
+        .ok_or("the running binary has no directory")?
+        .to_path_buf();
+
+    let mut places = vec![directory.clone()];
+    places.extend(
+        std::env::var_os("PATH")
+            .iter()
+            .flat_map(std::env::split_paths),
+    );
+    places.dedup();
+
+    std::env::join_paths(places)
+        .map_err(|error| format!("cannot put {} on PATH: {error}", directory.display()))?
+        .into_string()
+        .map_err(|_| "PATH is not valid unicode".to_string())
 }
 
 fn show_agenda(args: &[&str]) -> Result<(), String> {

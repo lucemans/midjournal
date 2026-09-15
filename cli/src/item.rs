@@ -77,8 +77,13 @@ impl Todo {
         }
     }
 
+    /// The open keywords and the closed ones, each in the order written.
+    pub fn split(&self) -> (&[String], &[String]) {
+        self.keywords.split_at(self.open)
+    }
+
     pub fn sequence(&self) -> String {
-        let (open, closed) = self.keywords.split_at(self.open);
+        let (open, closed) = self.split();
         format!("{} | {}", open.join(" "), closed.join(" "))
     }
 }
