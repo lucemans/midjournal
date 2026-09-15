@@ -1,3 +1,5 @@
+-- The neovim `just tutor` hands to `midjournal tutor` through `-u`, pointed at
+-- this checkout rather than at an installed binary and plugin.
 local source = debug.getinfo(1, "S").source:sub(2)
 local root = vim.fn.fnamemodify(source, ":p:h:h")
 local binary = root .. "/cli/target/debug/midjournal"
